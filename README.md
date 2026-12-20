@@ -1,0 +1,78 @@
+# iOS Simulator
+
+**Personal iOS testing server maintained by Waqaar Hussain.** Standalone deployment repository, not a fork. Runs the upstream [x86Sim](https://github.com/x86sim/x86sim) browser hub on an Ubuntu VPS; the live device is the actual Apple simulator runtime, not a web mockup.
+
+## Install on a new Ubuntu 24.04 x86_64 VPS
+
+From the root SSH terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/waqaarhussain/ios-simulator/main/install.sh -o /tmp/ios-simulator-install.sh && bash /tmp/ios-simulator-install.sh
+```
+
+This installs the hub, verifies the pinned releases, sets up Darling using its official system installer, creates service accounts, starts services on reboot and prints the owner URL, username and generated password. The backend listens only on 127.0.0.1:7380; only Caddy is public.
+
+**Important:** the Apple simulator/SDK licence restricts its use to Apple-branded hardware. The installer does not download or redistribute Apple runtimes by default. If you are authorised to run the runtime on the chosen host, opt in to runtime download and first-device boot:
+
+```bash
+ios-simulator-install --runtime
+```
+
+You can also pass `--runtime` to the initial installer invocation if authorised. The pinned simulator build is iOS 27.2 (24B8117), using an iPhone 17 Pro model by default. First download/unpack and pre-translation are large and may take a long time. No Apple developer slot is used to install your own compatible development IPA on the simulator. Device builds are adapted by x86Sim; App Store encrypted IPAs are not supported.
+
+## Browser testing
+
+The upstream device hub already provides the proper interactive testing environment:
+
+- Live iPhone screen with a rounded bezel and model-specific corners (not an imitation home screen).
+- Start / stop / restart device from Devices. Open the running device to see its screen.
+- Home, Lock, volume, Siri, App Switcher, orientation and shake controls.
+- Click to tap; drag/swipe to navigate; real multitouch on a touchscreen. Alt-drag pinches/rotates; Shift-drag pans with two fingers; mouse wheel scrolls.
+- Drag a compatible development `.ipa`, `.app`, or `.xcarchive` onto the running device's row to install.
+- Capture full-size PNG screenshots, record video, inspect app logs and accessibility.
+- Keyboard input and clipboard paste. Actions are performed in the real simulator.
+- The app can be opened in its own device window from the device menu.
+
+The exact display derives from Apple's installed runtime and selected iPhone model. The hub has a simple device bezel, not a photorealistic external hardware shell.
+
+## HTTPS and security
+
+Caddy detects the host's routable public IPv4 (falling back to an HTTPS external IP lookup), obtains a publicly trusted IP certificate using Let's Encrypt's `shortlived` profile, and renews automatically. No DNS/domain required. Certificates are roughly 160 hours; ensure the VPS provider firewall allows **TCP 80 and 443** continuously. The service updates the Caddy address if the public IP changes; an explicit `--ip PUBLIC_IPV4` override is persisted for NAT setups. NAT requires upstream forwarding. The existing SSH port is untouched; if UFW is already active the installer allows only the two web ports.
+
+Caddy's generated Basic Auth password is separate from the x86Sim owner token. The root-only command below retrieves both. Do not put them in GitHub, share screenshots containing them, or upload production secrets into a test app.
+
+```bash
+ios-simulator-info
+```
+
+Bookmark the private owner link. The token is required for IPA uploads and owner controls; Caddy authentication is always required. Access from another browser may prompt for the Caddy username/password. The backend port must not be opened on the public firewall. No SSH credentials or secrets are in this repository. Direct MCP integration is not configured in this deployment (the two-layer web authentication is intentional).
+
+## Daily operations
+
+```bash
+ios-simulator-info                              # private owner URL and login
+ios-simctl serve status                          # upstream status
+ios-simctl aot setup check                       # compatibility check
+ios-simctl aot --device waqaar sim restart         # restart first iPhone
+systemctl restart ios-simulator                  # restart the hub
+systemctl status ios-simulator ios-simulator-caddy
+journalctl -u ios-simulator -n 100 --no-pager
+journalctl -u ios-simulator-caddy -n 100 --no-pager
+ios-simulator-install --refresh-ip               # redo public-IP detection
+```
+
+Rerun the installer to resume/repair setup; it does not erase your installed runtimes or devices. Fresh VPS reset means reinstalling the OS first; the script never wipes disks or restores private app data. Back up `/var/lib/ios-simulator` and `/etc/ios-simulator` if you need to retain app data and credentials. Do not run an in-place Ubuntu upgrade to use this setup.
+
+## Target and verification
+
+- Ubuntu 24.04 x86_64, 6 EPYC vCPUs, 15 GiB RAM, 176 GiB free disk, CPU-based Vulkan. No hardware GPU needed.
+- One device recommended at a time. Software rendering is slower than real hardware; final physical-device testing is still required.
+- x86Sim v0.18.0 and Caddy v2.11.9 pinned by checksum. No Apple files are stored here.
+- The installer is designed for a fresh VPS; it refuses to override existing listeners or an unrelated Darling installation.
+- Local checks: Bash syntax, verified release checksums, upstream AppImage compatibility command, extraction of the privileged helper payload, Caddy syntax and ACME profile. See TESTING.md for precise test results and remaining on-VPS checks.
+
+## Upstream and attribution
+
+This is Waqaar's deployment/automation repository. The simulator engine is **x86Sim**, authored by and maintained by its original contributors, distributed under GPL-3.0-or-later. The original notices are copied into `upstream/`. For the full source tree and its submodules, run `bash upstream/fetch-source.sh`; the installer obtains the verified official AppImage instead of recompiling the engine or republishing Apple's proprietary runtimes. See [original source](https://github.com/x86sim/x86sim/tree/v0.18.0) and [original release](https://github.com/x86sim/x86sim/releases/tag/v0.18.0). Caddy is a separate upstream project; see its [source and licence](https://github.com/caddyserver/caddy/tree/v2.11.9). Apple licences and product names remain Apple's.
+
+References: [x86Sim usage](https://github.com/x86sim/x86sim/blob/v0.18.0/docs/USAGE.md), [Caddy TLS configuration](https://caddyserver.com/docs/caddyfile/directives/tls), [Let's Encrypt IP certificates](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability).

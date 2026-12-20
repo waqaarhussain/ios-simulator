@@ -1,0 +1,3 @@
+[submodule "upstream/x86sim"]
+	path = upstream/x86sim
+	url = https://github.com/x86sim/x86sim.git

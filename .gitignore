@@ -1,0 +1,12 @@
+.qa/
+x86sim-source/
+*.AppImage
+*.ipa
+*.ipsw
+*.xip
+*.dmg
+.env
+Caddyfile
+password
+password.hash
+serve-tokens.json

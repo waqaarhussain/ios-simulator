@@ -4,21 +4,35 @@
 
 ## Install on a new Ubuntu 24.04 x86_64 VPS
 
-From the root SSH terminal:
+Run from the root SSH terminal on a fresh **Ubuntu 24.04 x86_64** VPS. This repository is public; no GitHub token is needed.
+
+### Full installation (including the iOS runtime)
+
+Only use this command if you are authorised under Apple's licence to run the simulator runtime on your host. Apple's simulator/SDK terms restrict the software to Apple-branded hardware. The flag is an opt-in, not a licence or an entitlement.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/waqaarhussain/ios-simulator/main/install.sh -o /tmp/ios-simulator-install.sh && bash /tmp/ios-simulator-install.sh --runtime
+```
+
+This is the single fresh-VPS command: it installs the hub and Caddy, fetches the pinned iOS 27.2 (24B8117) runtime, creates an iPhone 17 Pro called `waqaar`, selects CPU rendering and requests its first boot. First download, unpacking and pre-translation can take a long time. Save the private owner URL and generated password printed in the terminal.
+
+### Hub-only installation / existing VPS
+
+If the host is not authorised for Apple runtime use, or you want to check the web services before opting in:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/waqaarhussain/ios-simulator/main/install.sh -o /tmp/ios-simulator-install.sh && bash /tmp/ios-simulator-install.sh
 ```
 
-This installs the hub, verifies the pinned releases, sets up Darling using its official system installer, creates service accounts, starts services on reboot and prints the owner URL, username and generated password. The backend listens only on 127.0.0.1:7380; only Caddy is public.
-
-**Important:** the Apple simulator/SDK licence restricts its use to Apple-branded hardware. The installer does not download or redistribute Apple runtimes by default. If you are authorised to run the runtime on the chosen host, opt in to runtime download and first-device boot:
+If you already installed the hub, and the host is authorised, this is the equivalent runtime opt-in / first boot command:
 
 ```bash
 ios-simulator-install --runtime
 ```
 
-You can also pass `--runtime` to the initial installer invocation if authorised. The pinned simulator build is iOS 27.2 (24B8117), using an iPhone 17 Pro model by default. First download/unpack and pre-translation are large and may take a long time. No Apple developer slot is used to install your own compatible development IPA on the simulator. Device builds are adapted by x86Sim; App Store encrypted IPAs are not supported.
+The installer verifies the pinned releases, sets up Darling using its official system installer, creates service accounts, starts services on reboot and prints credentials. The backend listens only on 127.0.0.1:7380; only Caddy is public. For a fresh install, make sure your VPS has a public IPv4 and inbound TCP 80/443. No Apple developer slot is used to install your own compatible development IPA on the simulator. Device builds are adapted by x86Sim; App Store encrypted IPAs are not supported.
+
+**First install is not yet proven end-to-end:** see [TESTING.md](TESTING.md) for completed local tests and the first-VPS acceptance checklist. For future support, including if the original ChatGPT conversation is deleted, start with [HANDOVER.md](HANDOVER.md).
 
 ## Browser testing
 

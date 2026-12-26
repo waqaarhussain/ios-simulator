@@ -1,6 +1,6 @@
 # Project handover and support runbook
 
-Last updated: 21 December 2026. Repository: https://github.com/waqaarhussain/ios-simulator
+Last updated: 26 December 2026. Repository: https://github.com/waqaarhussain/ios-simulator
 
 This file is the project context for a new ChatGPT conversation or another maintainer. Read it together with [README.md](README.md), [install.sh](install.sh) and [TESTING.md](TESTING.md) before changing code. The GitHub repository, not the old chat, is the source of truth. No private server details are required to understand the implementation.
 
@@ -38,14 +38,14 @@ The command can be rerun after an interrupted setup. It does not reset the OS, w
 | x86Sim source | Git submodule `upstream/x86sim`, v0.18.0 commit `629d26c87fa292bdafedea2974c3fece9ad1e837`; copied licence and notice in `upstream/` |
 | Caddy | v2.11.9, verified official Linux amd64 tarball; SHA-512 recorded in installer |
 | iOS runtime | iOS 27.2, build 24B8117; separately fetched via upstream CLI after opt-in |
-| Default device | iPhone 17 Pro, name `waqaar`; explicitly selects CPU-based GPU rendering |
+| Default device | iPhone 18 Pro Max for new installations, name `waqaar`; explicitly selects CPU-based GPU rendering. Existing devices are retained. |
 | Network | HTTPS on detected public IPv4; reverse proxy to 127.0.0.1:7380 |
 | TLS | Let's Encrypt ACME shortlived profile for public IP, automatic renewal; IP refresh timer detects changes |
 | Access | Caddy Basic Auth username `waqaar`, random per-VPS password AND separate x86Sim owner token |
 | Privilege | Hub and Caddy run under separate unprivileged service accounts `ios-sim` and `ios-caddy`; pinned Darling helper installs supported system mode as root |
 | Integrations | Browser control only; direct ChatGPT/MCP integration not configured |
 
-First boot invokes `ios-simctl runtime fetch 24B8117`, creates the default device if missing, sets CPU rendering, then runs `ios-simctl aot --device waqaar sim start --wait 300`. Runtime fetching/pre-translation can be slow. Never promise the first boot has worked before observing it.
+First boot checks `ios-simctl device runtimes` for local build 24B8117 before fetching. If absent, the upstream fetch is retried up to 20 times with five-second delays and partial data retained. After success, it creates the default model on that build if the device is missing, selects CPU rendering and requests start. The upstream fetch is not idempotent: it removes the successfully processed AAR, so an unnecessary second fetch downloads it again. Runtime preparation and pre-translation can be slow. Never promise a boot has worked before observing the home screen.
 
 ## Files and services on VPS
 
@@ -87,8 +87,17 @@ ios-simctl aot setup check
 - IPA fails: check supported package type and runtime compatibility. Use a development build you own, not encrypted App Store IPAs. App functionality requiring actual device sensors, hardware, or entitlements may behave differently; confirm on a physical device.
 - For a script update, download the latest `install.sh` from the same repo before running; the installed local copy does not automatically pull GitHub updates. Keep data and credentials backed up privately before changing deployment or resetting the VPS.
 
+## Replacement VPS progress, 26 December 2026
+
+Redacted observations: hub credentials were generated and the HTTPS Basic Auth prompt appeared. Apple's 8.3 GB iOS 27.2 download repeatedly failed with curl exit 56; resumed byte offsets increased until the download reached 100%. The upstream extractor logged a skipped WebKit symbolic link, then proceeded into framework extraction. A redundant second fetch was triggered by the manual recovery loop invoking the full installer after a successful fetch; it was interrupted, and the user confirmed build 24B8117 was listed as downloaded. The original iPhone 17 Pro device was created with CPU rendering (llvmpipe), and the CLI reported `starting`. A home screen, IPA install, and browser interaction remain unconfirmed.
+
+- Check `ios-simctl device runtimes` locally before fetching. The new installer does this automatically; keep retrying only an absent runtime. Do not delete partial archives, disable symlink checks or start over merely because extraction is quiet.
+- The host check showed warnings for missing hardware Vulkan, older kernel, reported Darling build unknown, missing optional host tools, and no systemd user manager. CPU rendering is intentional. Optional host helpers are now best-effort installs; do not treat the remaining warnings as proven faults or reboot/upgrade during first boot.
+- Change the website password privately using `ios-simulator-install --change-password`. On an existing older installation, download the latest installer and use only the `--change-password` mode to update it without installing the runtime. It prompts for printable text, up to 72 bytes, validates Caddy configuration, rolls back on failure and restarts only the proxy. The owner token is separate. Do not publish either.
+- The pinned upstream model list includes iPhone 18 Pro Max (iPhone19,3). Existing devices are retained. To switch models, wait for the current boot to settle, stop the original device, create a separate Pro Max on local build 24B8117 and start it with CPU rendering; see README for exact commands. Use one running device at a time. Do not delete original device data without approval.
+
 ## Tests and unfinished work
 
-See [TESTING.md](TESTING.md) for actual test results and acceptance checklist. The original local environment successfully ran the verified binaries, upstream compatibility check, actual x86Sim hub, and Caddy configuration and local HTTP authentication smoke test. It did not have sufficient disk for the Apple runtime. No Apple binaries were fetched or redistributed; no iPhone boot or real IPA installation, touch gestures, lock/restart, screenshot or public certificate issuance/renewal was demonstrated. The first complete install on the new Ubuntu VPS is outstanding. The project must not be described as a fully tested iOS emulator for this VPS yet.
+See [TESTING.md](TESTING.md) for actual test results and acceptance checklist. The original local environment successfully ran the verified binaries, upstream compatibility check, actual x86Sim hub, and Caddy configuration and local HTTP authentication smoke test. It did not have sufficient disk for the Apple runtime. No Apple binaries were fetched or redistributed by the original local test environment. No completed iPhone boot or real IPA installation, touch gestures, lock/restart, screenshot or public certificate issuance/renewal was demonstrated. The first complete install on the new Ubuntu VPS is outstanding. The project must not be described as a fully tested iOS emulator for this VPS yet.
 
 Next support session: ask whether the user has provisioned the new VPS and which install step completed. Follow the acceptance checklist, then investigate evidence from any failed stage. If all works, add dated, redacted VPS test results to TESTING.md, including actual runtime build, device, boot/IPA/screenshot result and HTTPS status. Update README and this runbook whenever behaviour, commands, versions or architecture change. Keep secrets, Apple binaries and private app files out of commits.

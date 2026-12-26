@@ -14,7 +14,7 @@ Only use this command if you are authorised under Apple's licence to run the sim
 curl -fsSL https://raw.githubusercontent.com/waqaarhussain/ios-simulator/main/install.sh -o /tmp/ios-simulator-install.sh && bash /tmp/ios-simulator-install.sh --runtime
 ```
 
-This is the single fresh-VPS command: it installs the hub and Caddy, fetches the pinned iOS 27.2 (24B8117) runtime, creates an iPhone 17 Pro called `waqaar`, selects CPU rendering and requests its first boot. The runtime fetch automatically attempts up to 20 times, waiting five seconds between failures and keeping the partial archive for upstream download resumption. If all attempts fail, rerun the installer; partial data is not deleted. First download, unpacking and pre-translation can take a long time. Save the private owner URL and generated password printed in the terminal.
+This is the single fresh-VPS command: it installs the hub and Caddy, fetches the pinned iOS 27.2 (24B8117) runtime, creates an iPhone 18 Pro Max called `waqaar`, selects CPU rendering and requests its first boot. The runtime fetch automatically attempts up to 20 times, waiting five seconds between failures and keeping the partial archive for upstream download resumption. An already installed build is detected through the local `ios-simctl device runtimes` inventory and is reused without another download. If all attempts fail, rerun the installer; partial data is not deleted. First download, unpacking and pre-translation can take a long time. Retrieve your private owner URL and password with `ios-simulator-info`. Do not share them in screenshots.
 
 ### Hub-only installation / existing VPS
 
@@ -32,7 +32,7 @@ ios-simulator-install --runtime
 
 The installer verifies the pinned releases, sets up Darling using its official system installer, creates service accounts, starts services on reboot and prints credentials. The backend listens only on 127.0.0.1:7380; only Caddy is public. For a fresh install, make sure your VPS has a public IPv4 and inbound TCP 80/443. No Apple developer slot is used to install your own compatible development IPA on the simulator. Device builds are adapted by x86Sim; App Store encrypted IPAs are not supported.
 
-**First install is not yet proven end-to-end:** see [TESTING.md](TESTING.md) for completed local tests and the first-VPS acceptance checklist. For future support, including if the original ChatGPT conversation is deleted, start with [HANDOVER.md](HANDOVER.md).
+**First install is not yet proven end-to-end:** the replacement VPS downloaded iOS 27.2, created its original iPhone 17 Pro and reached `starting`; the home screen, new Pro Max model and browser interactions still need acceptance testing. see [TESTING.md](TESTING.md) for completed local tests and the first-VPS acceptance checklist. For future support, including if the original ChatGPT conversation is deleted, start with [HANDOVER.md](HANDOVER.md).
 
 ## Browser testing
 
@@ -61,12 +61,44 @@ ios-simulator-info
 
 Bookmark the private owner link. The token is required for IPA uploads and owner controls; Caddy authentication is always required. Access from another browser may prompt for the Caddy username/password. The backend port must not be opened on the public firewall. No SSH credentials or secrets are in this repository. Direct MCP integration is not configured in this deployment (the two-layer web authentication is intentional).
 
+
+### Change the website password
+
+On a fresh installation or after updating the local installer, run as root:
+
+```bash
+ios-simulator-install --change-password
+```
+
+On an older deployment, fetch the new installer and run only its password mode (this also updates the installed local script):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/waqaarhussain/ios-simulator/main/install.sh -o /tmp/ios-simulator-install.sh && bash /tmp/ios-simulator-install.sh --change-password
+```
+
+The command prompts twice with hidden input, accepts printable characters including spaces, punctuation and Unicode (1–72 bytes: bcrypt's limit), validates the new Caddy configuration, and restores the previous files if the restart fails. It restarts only the Caddy proxy, briefly disconnecting web clients, and leaves the runtime and simulator alone. This does not rotate the x86Sim owner token. Pick a strong unique password. Keep the root-only credential files and both access secrets private.
+
+### Switch an existing iPhone to the Pro Max
+
+The pinned upstream model list includes iPhone 18 Pro Max, and its stated minimum runtime is iOS 27.0; actual runtime compatibility is checked by upstream at device creation. Existing devices are not renamed, converted or deleted by an installer update. To keep existing data and test a new Pro Max, first allow any current boot to settle, stop the original phone, then create a new device on the already installed runtime:
+
+```bash
+ios-simctl aot --device waqaar sim stop &&
+ios-simctl device create --model "iPhone 18 Pro Max" --ios 24B8117 waqaar-max &&
+ios-simctl gpu waqaar-max set cpu &&
+ios-simctl aot --device waqaar-max sim start --wait 300
+```
+
+The original remains available to start again later. Use only one running device at a time on this VPS. The new device is separate and does not transfer installed apps or data from the original.
+
 ## Daily operations
 
 ```bash
 ios-simulator-info                              # private owner URL and login
 ios-simctl serve status                          # upstream status
 ios-simctl aot setup check                       # compatibility check
+ios-simctl device runtimes                       # local installed runtime inventory
+ios-simctl aot --device waqaar sim status          # boot progress
 ios-simctl aot --device waqaar sim restart         # restart first iPhone
 systemctl restart ios-simulator                  # restart the hub
 systemctl status ios-simulator ios-simulator-caddy
@@ -76,6 +108,13 @@ ios-simulator-install --refresh-ip               # redo public-IP detection
 ```
 
 Rerun the installer to resume/repair setup; it does not erase your installed runtimes or devices. Fresh VPS reset means reinstalling the OS first; the script never wipes disks or restores private app data. Back up `/var/lib/ios-simulator` and `/etc/ios-simulator` if you need to retain app data and credentials. Do not run an in-place Ubuntu upgrade to use this setup.
+
+## Troubleshooting the first install
+
+- curl exit 56 (connection reset): the installer retries, using the upstream resumable archive; do not delete partial files. The cause of the CDN/network resets on the replacement VPS was not established.
+- Runtime already installed: check `ios-simctl device runtimes` for build 24B8117. Do not call `runtime fetch` again just to create a device; the pinned upstream fetch removes its successfully processed archive and another fetch downloads it again.
+- AEA decrypting or framework extraction can be quiet for minutes. The observed 7-Zip warning about a skipped WebKit link did not prevent the subsequent extraction and device creation; do not bypass the extractor's safety checks. Upstream repairs and checks runtime links after extraction. If it stops, capture redacted logs.
+- Host check warnings: CPU rendering is intentional; no hardware Vulkan node is required. Optional clipboard, sound, local browser and OCR helpers are installed on a best-effort basis. Older kernel and Darling build warnings, and missing systemd user manager resource limits, require diagnosis if boot fails; do not disable host security, upgrade the kernel or reboot during a boot solely to suppress a warning. `starting` means the device is not yet confirmed booted. Check the device status and CPU/memory before stopping or restarting.
 
 ## Target and verification
 

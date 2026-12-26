@@ -45,3 +45,27 @@ failures=0
 fetch_runtime_with_retries
 [[ $calls == 1 && $sleeps == 0 ]]
 printf 'Runtime retry tests passed.\n'
+
+# Test that rerunning setup after a completed fetch does not download again.
+source <(sed -n '/^runtime_is_installed() {$/,/^}$/p' install.sh)
+source <(sed -n '/^ensure_runtime() {$/,/^}$/p' install.sh)
+die() { printf '%s\n' "$*" >&2; exit 1; }
+mock_inventory='iOS      27.2   24B8117    ios-27.2-24B8117-arm64'
+inventory_status=0
+fetches=0
+ios-simctl() {
+  case "$*" in
+    "device runtimes") printf '%s\n' "$mock_inventory"; return "$inventory_status" ;;
+    "runtime fetch $IOS_BUILD") fetches=$((fetches+1)); return 0 ;;
+    *) return 99 ;;
+  esac
+}
+ensure_runtime
+[[ $fetches == 0 ]]
+mock_inventory='iOS      27.2   24B91016s  ios-27.2-24B91016s-arm64'
+ensure_runtime
+[[ $fetches == 1 ]]
+inventory_status=2
+if (ensure_runtime); then echo 'Failed to reject broken inventory'; exit 1; fi
+[[ $fetches == 1 ]]
+printf 'Runtime reuse tests passed.\n'

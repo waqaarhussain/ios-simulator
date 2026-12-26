@@ -10,7 +10,7 @@ XS_SHA256=64bc07a8d1a887876b0814e8fee9350ed1f80aa4d06b5284c179dc64f74247bc
 CADDY_VERSION=2.11.9
 CADDY_SHA512=0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75
 IOS_BUILD=24B8117
-MODEL="iPhone 17 Pro"
+MODEL="iPhone 18 Pro Max"
 DEVICE=waqaar
 APP_USER=ios-sim
 PROXY_USER=ios-caddy
@@ -25,6 +25,7 @@ INSTALL_RUNTIME=0
 IP_OVERRIDE=""
 REFRESH=0
 PREFLIGHT=0
+CHANGE_PASSWORD=0
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 say() { printf '\n==> %s\n' "$*"; }
@@ -35,6 +36,7 @@ usage() {
   cat <<'HELP'
 Usage: bash install.sh [--runtime] [--ip PUBLIC_IPV4] [--preflight]
        ios-simulator-install --refresh-ip
+       ios-simulator-install --change-password
 
 Default: install the private, password-protected web hub and Caddy; no Apple
 runtime is downloaded.
@@ -44,6 +46,7 @@ runtime is downloaded.
 --ip        Override automatic public IPv4 detection (for example, NAT).
 --preflight Print host checks without installing anything.
 --refresh-ip Re-detect IP and update the existing Caddy site if it changed.
+--change-password Interactively change the website password; no runtime downloads.
 HELP
 }
 
@@ -119,6 +122,7 @@ while (($#)); do
     --ip) [[ $# -ge 2 ]] || die "--ip needs a value"; IP_OVERRIDE="$2"; shift 2 ;;
     --refresh-ip) REFRESH=1; shift ;;
     --preflight) PREFLIGHT=1; shift ;;
+    --change-password) CHANGE_PASSWORD=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -143,6 +147,9 @@ preflight() {
   [[ "$mem" -ge 15360 ]] || printf 'Warning: 16 GB recommended.\n'
 }
 
+if ((CHANGE_PASSWORD)); then
+  (( !INSTALL_RUNTIME && !REFRESH && !PREFLIGHT )) && [[ -z "$IP_OVERRIDE" ]] || die "--change-password must be used alone"
+fi
 if ((PREFLIGHT)); then preflight; exit; fi
 [[ $EUID == 0 ]] || die "run as root on your fresh VPS"
 [[ -z "$IP_OVERRIDE" ]] || is_public_v4 "$IP_OVERRIDE" || die "--ip must be a public IPv4 address"
@@ -182,6 +189,87 @@ refresh_caddy() {
   say "Public endpoint: https://$address"
 }
 
+# Change only the web proxy credentials. A failed update restores the old files
+# and restarts Caddy with its original config. Passwords never appear in argv.
+apply_password_change() (
+  set +x
+  local LC_ALL=C
+  local password="$1" work address hash item replacing=0 committed=0
+  [[ -n "$password" && ! "$password" =~ [[:cntrl:]] && ${#password} -le 72 ]] || die "Use 1-72 bytes of printable characters (bcrypt limit)"
+  [[ -f "$STATE/managed" && -x "$CADDY" && -f "$STATE/password" && -f "$STATE/password.hash" && -f "$STATE/Caddyfile" && -s "$STATE/public-ip" ]] || die "Existing managed installation required"
+  systemctl is-active --quiet ios-simulator-caddy || die "Caddy is not running; check its service before changing the password"
+  address="$(cat "$STATE/public-ip")" || die "Cannot read public IP"
+  is_public_v4 "$address" || die "Invalid saved public IPv4"
+  work="$(mktemp -d "$STATE/.password-change.XXXXXX")" || die "Cannot create private staging directory"
+  cleanup_password_change() {
+    local rc=$?
+    trap - EXIT INT TERM
+    if ((replacing && !committed)); then
+      for item in password password.hash Caddyfile; do
+        if ! cp -p "$work/old-$item" "$STATE/$item"; then
+          printf 'Password rollback incomplete; private backups retained in %s\n' "$work" >&2
+          exit 1
+        fi
+      done
+      if ! systemctl restart ios-simulator-caddy; then
+        printf 'Old credentials restored, but Caddy failed to restart. Check its service logs.\n' >&2
+      else
+        printf 'Old credentials restored after failed password change.\n' >&2
+      fi
+    fi
+    rm -rf -- "$work"
+    exit "$rc"
+  }
+  trap cleanup_password_change EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+
+  # No newline: preserve leading/trailing spaces and literal punctuation.
+  printf '%s' "$password" > "$work/password" || die "Cannot stage password"
+  unset password
+  "$CADDY" hash-password --algorithm bcrypt --bcrypt-cost 10 < "$work/password" > "$work/password.hash" || die "Password hashing failed"
+  hash="$(cat "$work/password.hash")" || die "Cannot read hash"
+  [[ "$hash" =~ ^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$ ]] || die "Invalid bcrypt hash returned by Caddy"
+  chmod 0600 "$work/password" "$work/password.hash" || die "Cannot secure credentials"
+  render_caddy "$address" "$hash" > "$work/Caddyfile" || die "Cannot render new configuration"
+  "$CADDY" validate --config "$work/Caddyfile" --adapter caddyfile || die "New Caddy configuration failed validation"
+  chown root:"$PROXY_USER" "$work/Caddyfile" && chmod 0640 "$work/Caddyfile" || die "Cannot secure Caddy configuration"
+  for item in password password.hash Caddyfile; do
+    cp -p "$STATE/$item" "$work/old-$item" || die "Cannot back up current configuration"
+  done
+  replacing=1
+  for item in password password.hash Caddyfile; do
+    mv -f "$work/$item" "$STATE/$item" || die "Cannot install new configuration"
+  done
+  if ! systemctl restart ios-simulator-caddy || ! systemctl is-active --quiet ios-simulator-caddy; then
+    die "Caddy failed to restart with the new password"
+  fi
+  committed=1
+  say "Website password changed. The simulator was not restarted; reconnect to the browser using the new password."
+)
+
+change_password() {
+  set +x
+  local first second
+  [[ -t 0 ]] || die "Run --change-password interactively in your SSH terminal"
+  IFS= read -r -s -p 'New website password: ' first || die "Password input cancelled"
+  printf '\n' >&2
+  IFS= read -r -s -p 'Confirm website password: ' second || die "Password input cancelled"
+  printf '\n' >&2
+  [[ "$first" == "$second" ]] || die "Passwords did not match"
+  apply_password_change "$first"
+  unset first second
+}
+
+if ((CHANGE_PASSWORD)); then
+  change_password
+  # Persist the current installer for future password changes without rerunning setup.
+  if [[ "$(realpath "$0")" != /usr/local/sbin/ios-simulator-install ]]; then
+    install -m 0755 "$0" /usr/local/sbin/ios-simulator-install
+  fi
+  exit
+fi
+
 if ((REFRESH)); then
   [[ -f "$STATE/managed" && -x "$CADDY" ]] || die "not installed"
   refresh_caddy
@@ -209,8 +297,10 @@ apt-get install -y --no-install-recommends curl ca-certificates openssl python3 
   libxrender1 libxcb1 libgl1 libasound2t64 libdbus-1-3 libfontconfig1 \
   libfreetype6 libxkbcommon0 libxi6 libxrandr2 libxfixes3 libxcursor1 \
   rsync unzip ffmpeg librsvg2-bin poppler-utils
-# Some cloud images omit Ubuntu Universe; optional HEIF conversion must not block the hub.
-apt-get install -y --no-install-recommends libheif-examples || echo "Optional HEIF tools unavailable."
+# Optional host helpers must not prevent basic simulator setup on minimal cloud images.
+for optional in libheif-examples tesseract-ocr wl-clipboard pulseaudio-utils xdg-utils; do
+  apt-get install -y --no-install-recommends "$optional" || printf "Optional package %s unavailable.\n" "$optional"
+done
 
 install -d -m 0750 "$STATE"
 touch "$STATE/managed"
@@ -394,7 +484,7 @@ done
 ((ready)) || die "hub did not answer on the configured port; see journalctl -u ios-simulator"
 # Preflight runs the actual verified upstream binary, not a simulated check.
 ios-simctl aot setup check || true
-ios-simulator-info
+say "Hub ready; run ios-simulator-info privately for the owner URL and credentials"
 
 # The upstream runtime CLI uses curl's resume option. Retry the whole fetch
 # command rather than deleting the partial archive or restarting the installer.
@@ -418,11 +508,32 @@ fetch_runtime_with_retries() {
   return "$rc"
 }
 
+# Check only the local runtime inventory, not Apple's remote catalogue. The
+# upstream fetch command is not idempotent: a successful fetch removes its AAR.
+runtime_is_installed() {
+  local inventory
+  inventory="$(ios-simctl device runtimes)" || return 2
+  awk -v build="$IOS_BUILD" '$1 == "iOS" && $3 == build { found=1 } END { exit !found }' <<< "$inventory"
+}
+
+ensure_runtime() {
+  local rc
+  if runtime_is_installed; then
+    say "iOS runtime $IOS_BUILD is already installed; skipping duplicate download"
+  else
+    rc=$?
+    ((rc == 1)) || die "Cannot inspect local runtimes; check ios-simctl device runtimes"
+    fetch_runtime_with_retries
+  fi
+}
+
 if ((INSTALL_RUNTIME)); then
-  say "Fetching authorised Apple iOS 27.2 runtime; this may take a long time"
-  fetch_runtime_with_retries
+  say "Preparing authorised Apple iOS 27.2 runtime; a first download may take a long time"
+  ensure_runtime
   if [[ ! -d "$DATA/data/var/device-a64-$DEVICE" ]]; then
-    ios-simctl device create --model "$MODEL" "$DEVICE"
+    ios-simctl device create --model "$MODEL" --ios "$IOS_BUILD" "$DEVICE"
+  else
+    say "Existing device $DEVICE retained; the default model change applies to fresh devices only"
   fi
   ios-simctl gpu "$DEVICE" set cpu
   ios-simctl aot --device "$DEVICE" sim start --wait 300

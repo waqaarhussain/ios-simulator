@@ -396,9 +396,31 @@ done
 ios-simctl aot setup check || true
 ios-simulator-info
 
+# The upstream runtime CLI uses curl's resume option. Retry the whole fetch
+# command rather than deleting the partial archive or restarting the installer.
+fetch_runtime_with_retries() {
+  local attempt rc=1
+  for ((attempt=1; attempt<=20; attempt++)); do
+    say "Runtime fetch attempt $attempt/20"
+    if ios-simctl runtime fetch "$IOS_BUILD"; then
+      return 0
+    else
+      rc=$?
+    fi
+    # Respect interruption rather than retrying a cancelled fetch.
+    if ((rc == 130 || rc == 143)); then return "$rc"; fi
+    if ((attempt < 20)); then
+      printf 'Runtime fetch failed (exit %s); retrying in 5 seconds without deleting partial data.\n' "$rc" >&2
+      sleep 5
+    fi
+  done
+  printf 'Runtime fetch failed after 20 attempts. Existing partial data has been retained; rerun the installer to resume.\n' >&2
+  return "$rc"
+}
+
 if ((INSTALL_RUNTIME)); then
   say "Fetching authorised Apple iOS 27.2 runtime; this may take a long time"
-  ios-simctl runtime fetch "$IOS_BUILD"
+  fetch_runtime_with_retries
   if [[ ! -d "$DATA/data/var/device-a64-$DEVICE" ]]; then
     ios-simctl device create --model "$MODEL" "$DEVICE"
   fi

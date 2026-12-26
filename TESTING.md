@@ -17,6 +17,27 @@ Tested December 20, 2026 using the pinned upstream release binaries on the ChatG
 
 No Apple binaries were downloaded or redistributed. Source documentation confirms the available device actions and model-specific rounded device bezel; those actions have not been exercised against a running iPhone here. The public-IP certificate configuration was validated, not actually issued for a third-party IP.
 
+## Regression tests and observed VPS results, 26 December 2026
+
+| Check | Result |
+|---|---|
+| Bash syntax: installer and two shell regression tests | Pass |
+| Runtime retry wrapper (mocked CLI and delays) | Pass: immediate success; transient failures; 20-attempt exhaustion; cancellation |
+| Local installed-runtime detection (mocked inventory) | Pass: exact build is reused; different build triggers fetch; inventory failure refuses a download |
+| Password change (temporary directory, mocked Caddy and systemd) | Pass: literal symbols, spaces and Unicode preserved; root-only credential file permissions; empty/control/overlong input rejected; failed validation and restart preserve old credentials |
+| Website password rotation on actual VPS | Not tested yet |
+| iPhone 18 Pro Max | Model profile confirmed in x86Sim v0.18.0; actual creation and boot on VPS not yet tested |
+
+Run local regression tests from the repository root:
+
+```bash
+bash -n install.sh && bash -n tests/runtime-retries.sh && bash -n tests/password-change.sh
+bash tests/runtime-retries.sh
+bash tests/password-change.sh
+```
+
+Observed on the replacement VPS, from user-provided redacted facts: the hub launched and showed an HTTPS authentication prompt; iOS 27.2 (24B8117) reached 100% after several curl exit-56 interruptions and resumed downloads. A 7-Zip skipped-link warning was followed by framework extraction of 113 frameworks. The manual loop redundantly downloaded again on successful fetch; the second fetch was interrupted and the runtime was reused. The original iPhone 17 Pro was created and reported CPU rendering and `starting`. Full boot to the home screen, device gestures, IPA installation, cold reboot, certificate renewal and the new password command remain unverified on this VPS. No credentials or server addresses are recorded here.
+
 ## Repeat smoke test without Apple runtime
 
 Download x86Sim v0.18.0 AppImage and Caddy v2.11.9 for Linux x86_64 from the upstream release pages. Verify their checksums against `install.sh`; then run as an ordinary Linux user:

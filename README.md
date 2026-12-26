@@ -14,7 +14,7 @@ Only use this command if you are authorised under Apple's licence to run the sim
 curl -fsSL https://raw.githubusercontent.com/waqaarhussain/ios-simulator/main/install.sh -o /tmp/ios-simulator-install.sh && bash /tmp/ios-simulator-install.sh --runtime
 ```
 
-This is the single fresh-VPS command: it installs the hub and Caddy, fetches the pinned iOS 27.2 (24B8117) runtime, creates an iPhone 17 Pro called `waqaar`, selects CPU rendering and requests its first boot. First download, unpacking and pre-translation can take a long time. Save the private owner URL and generated password printed in the terminal.
+This is the single fresh-VPS command: it installs the hub and Caddy, fetches the pinned iOS 27.2 (24B8117) runtime, creates an iPhone 17 Pro called `waqaar`, selects CPU rendering and requests its first boot. The runtime fetch automatically attempts up to 20 times, waiting five seconds between failures and keeping the partial archive for upstream download resumption. If all attempts fail, rerun the installer; partial data is not deleted. First download, unpacking and pre-translation can take a long time. Save the private owner URL and generated password printed in the terminal.
 
 ### Hub-only installation / existing VPS
 

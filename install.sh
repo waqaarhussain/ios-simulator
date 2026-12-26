@@ -26,6 +26,10 @@ IP_OVERRIDE=""
 REFRESH=0
 PREFLIGHT=0
 CHANGE_PASSWORD=0
+PERFORMANCE=0
+# Verified on the replacement VPS: retain idle apps longer, without disabling jetsam.
+JETSAM_APP=300
+JETSAM_LAST=600
 
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 say() { printf '\n==> %s\n' "$*"; }
@@ -37,6 +41,7 @@ usage() {
 Usage: bash install.sh [--runtime] [--ip PUBLIC_IPV4] [--preflight]
        ios-simulator-install --refresh-ip
        ios-simulator-install --change-password
+       ios-simulator-install --performance
 
 Default: install the private, password-protected web hub and Caddy; no Apple
 runtime is downloaded.
@@ -47,6 +52,7 @@ runtime is downloaded.
 --preflight Print host checks without installing anything.
 --refresh-ip Re-detect IP and update the existing Caddy site if it changed.
 --change-password Interactively change the website password; no runtime downloads.
+--performance Update persistent app-retention defaults only; no downloads or restarts.
 HELP
 }
 
@@ -123,6 +129,7 @@ while (($#)); do
     --refresh-ip) REFRESH=1; shift ;;
     --preflight) PREFLIGHT=1; shift ;;
     --change-password) CHANGE_PASSWORD=1; shift ;;
+    --performance) PERFORMANCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
@@ -149,6 +156,9 @@ preflight() {
 
 if ((CHANGE_PASSWORD)); then
   (( !INSTALL_RUNTIME && !REFRESH && !PREFLIGHT )) && [[ -z "$IP_OVERRIDE" ]] || die "--change-password must be used alone"
+fi
+if ((PERFORMANCE)); then
+  (( !INSTALL_RUNTIME && !REFRESH && !PREFLIGHT && !CHANGE_PASSWORD )) && [[ -z "$IP_OVERRIDE" ]] || die "--performance must be used alone"
 fi
 if ((PREFLIGHT)); then preflight; exit; fi
 [[ $EUID == 0 ]] || die "run as root on your fresh VPS"
@@ -270,6 +280,42 @@ if ((CHANGE_PASSWORD)); then
   exit
 fi
 
+# Install the same verified app-retention defaults for CLI and browser starts.
+# CLI callers may explicitly override the two defaults in their environment.
+install_performance_defaults() (
+  local wrapper="$1" dropin="$2" work
+  work="$(mktemp -d)"
+  trap 'rm -rf -- "$work"' EXIT
+  cat > "$work/ios-simctl" <<WRAP
+#!/usr/bin/env bash
+set -euo pipefail
+[[ \$EUID == 0 ]] || { echo "run as root"; exit 1; }
+exec runuser -u $APP_USER -- env HOME=$DATA XDG_RUNTIME_DIR=/run/ios-simulator X86SIM_DATA=$DATA/data X86SIM_CACHE=$DATA/cache X86SIM_DARLING_MODE=system APPIMAGE_EXTRACT_AND_RUN=1 X86SIM_JETSAM_APP=\${X86SIM_JETSAM_APP:-$JETSAM_APP} X86SIM_JETSAM_LAST=\${X86SIM_JETSAM_LAST:-$JETSAM_LAST} "$APP" "\$@"
+WRAP
+  cat > "$work/50-performance.conf" <<CONF
+[Service]
+Environment=X86SIM_JETSAM_APP=$JETSAM_APP
+Environment=X86SIM_JETSAM_LAST=$JETSAM_LAST
+CONF
+  bash -n "$work/ios-simctl"
+  install -d -m 0755 "$(dirname "$dropin")"
+  install -m 0755 "$work/ios-simctl" "$wrapper"
+  install -m 0644 "$work/50-performance.conf" "$dropin"
+)
+
+if ((PERFORMANCE)); then
+  [[ -f "$STATE/managed" && -x "$APP" && -f /etc/systemd/system/ios-simulator.service ]] || die "Existing managed installation required"
+  install_performance_defaults /usr/local/sbin/ios-simctl /etc/systemd/system/ios-simulator.service.d/50-performance.conf
+  systemctl daemon-reload
+  if [[ "$(realpath "$0")" != /usr/local/sbin/ios-simulator-install ]]; then
+    install -m 0755 "$0" /usr/local/sbin/ios-simulator-install
+  fi
+  say "Persistent app retention configured: $JETSAM_APP/$JETSAM_LAST seconds."
+  echo 'CLI starts use the new defaults immediately. Stop running devices before restarting ios-simulator.service to apply them to browser starts.'
+  echo 'Already running devices retain their boot-time settings. No runtime or device data changed.'
+  exit
+fi
+
 if ((REFRESH)); then
   [[ -f "$STATE/managed" && -x "$CADDY" ]] || die "not installed"
   refresh_caddy
@@ -350,14 +396,8 @@ say "Preparing Darling system mode"
   fi
 )
 
-# Root-only operational wrapper, running all simulator commands unprivileged.
-cat > "$tmp/ios-simctl" <<WRAP
-#!/usr/bin/env bash
-set -euo pipefail
-[[ \$EUID == 0 ]] || { echo "run as root"; exit 1; }
-exec runuser -u $APP_USER -- env HOME=$DATA XDG_RUNTIME_DIR=/run/ios-simulator X86SIM_DATA=$DATA/data X86SIM_CACHE=$DATA/cache X86SIM_DARLING_MODE=system APPIMAGE_EXTRACT_AND_RUN=1 "$APP" "\$@"
-WRAP
-install -m 0755 "$tmp/ios-simctl" /usr/local/sbin/ios-simctl
+# Root-only operational wrapper and persistent browser defaults.
+install_performance_defaults /usr/local/sbin/ios-simctl /etc/systemd/system/ios-simulator.service.d/50-performance.conf
 
 cat > /etc/systemd/system/ios-simulator.service <<UNIT
 [Unit]
@@ -532,6 +572,9 @@ if ((INSTALL_RUNTIME)); then
   ensure_runtime
   if [[ ! -d "$DATA/data/var/device-a64-$DEVICE" ]]; then
     ios-simctl device create --model "$MODEL" --ios "$IOS_BUILD" "$DEVICE"
+    # New CPU-rendered devices use fewer pixels and reduced motion/transparency.
+    # Offline configuration avoids waiting for SpringBoard to answer mid-boot.
+    ios-simctl --phone "$DEVICE" fidelity fast || printf 'Warning: could not set fast fidelity; check the device after boot.\n' >&2
   else
     say "Existing device $DEVICE retained; the default model change applies to fresh devices only"
   fi

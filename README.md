@@ -14,7 +14,7 @@ Only use this command if you are authorised under Apple's licence to run the sim
 curl -fsSL https://raw.githubusercontent.com/waqaarhussain/ios-simulator/main/install.sh -o /tmp/ios-simulator-install.sh && bash /tmp/ios-simulator-install.sh --runtime
 ```
 
-This is the single fresh-VPS command: it installs the hub and Caddy, fetches the pinned iOS 27.2 (24B8117) runtime, creates an iPhone 18 Pro Max called `waqaar`, selects CPU rendering and requests its first boot. The runtime fetch automatically attempts up to 20 times, waiting five seconds between failures and keeping the partial archive for upstream download resumption. An already installed build is detected through the local `ios-simctl device runtimes` inventory and is reused without another download. If all attempts fail, rerun the installer; partial data is not deleted. First download, unpacking and pre-translation can take a long time. Retrieve your private owner URL and password with `ios-simulator-info`. Do not share them in screenshots.
+This is the single fresh-VPS command: it installs the hub and Caddy, fetches the pinned iOS 27.2 (24B8117) runtime, creates an iPhone 18 Pro Max called `waqaar`, selects CPU rendering, configures Fast fidelity for the new device, and requests its first boot. CLI and browser starts use persistent app-retention defaults (300/600 seconds). The runtime fetch automatically attempts up to 20 times, waiting five seconds between failures and keeping the partial archive for upstream download resumption. An already installed build is detected through the local `ios-simctl device runtimes` inventory and is reused without another download. If all attempts fail, rerun the installer; partial data is not deleted. First download, unpacking and pre-translation can take a long time. Retrieve your private owner URL and password with `ios-simulator-info`. Do not share them in screenshots.
 
 ### Hub-only installation / existing VPS
 
@@ -32,7 +32,7 @@ ios-simulator-install --runtime
 
 The installer verifies the pinned releases, sets up Darling using its official system installer, creates service accounts, starts services on reboot and prints credentials. The backend listens only on 127.0.0.1:7380; only Caddy is public. For a fresh install, make sure your VPS has a public IPv4 and inbound TCP 80/443. No Apple developer slot is used to install your own compatible development IPA on the simulator. Device builds are adapted by x86Sim; App Store encrypted IPAs are not supported.
 
-**First install is not yet proven end-to-end:** the replacement VPS downloaded iOS 27.2, created its original iPhone 17 Pro and reached `starting`; the home screen, new Pro Max model and browser interactions still need acceptance testing. see [TESTING.md](TESTING.md) for completed local tests and the first-VPS acceptance checklist. For future support, including if the original ChatGPT conversation is deleted, start with [HANDOVER.md](HANDOVER.md).
+**Actual VPS results:** iOS 27.2 booted to the home screen on a separately created iPhone 18 Pro Max (`waqaar-max`), and the user opened Settings from the web GUI. Software rendering remains sluggish compared with a physical phone. Fresh automated setup, IPA installation and certificate renewal still need acceptance testing. See [TESTING.md](TESTING.md) for completed tests and the remaining checklist. For future support, including if the original ChatGPT conversation is deleted, start with [HANDOVER.md](HANDOVER.md).
 
 ## Browser testing
 
@@ -86,10 +86,56 @@ The pinned upstream model list includes iPhone 18 Pro Max, and its stated minimu
 ios-simctl aot --device waqaar sim stop &&
 ios-simctl device create --model "iPhone 18 Pro Max" --ios 24B8117 waqaar-max &&
 ios-simctl gpu waqaar-max set cpu &&
+ios-simctl --phone waqaar-max fidelity fast &&
 ios-simctl aot --device waqaar-max sim start --wait 300
 ```
 
 The original remains available to start again later. Use only one running device at a time on this VPS. The new device is separate and does not transfer installed apps or data from the original.
+
+## Performance on a CPU-only VPS
+
+The default installation now retains suspended apps longer: `X86SIM_JETSAM_APP=300` (upstream 30 seconds) and `X86SIM_JETSAM_LAST=600` (upstream 90 seconds). This can reduce re-launches when switching between recently used apps. Cold app launches and frame rendering still depend on the ARM64-to-x86 translation and CPU-based Vulkan renderer. Monitor available host memory; keep jetsam enabled. One running device is recommended on a 16 GB VPS.
+
+### Upgrade an existing VPS without reinstalling
+
+Run as root over SSH:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/waqaarhussain/ios-simulator/main/install.sh -o /tmp/ios-simulator-install.sh && bash /tmp/ios-simulator-install.sh --performance
+```
+
+This updates the local installer, CLI wrapper and a systemd drop-in at `/etc/systemd/system/ios-simulator.service.d/50-performance.conf`, then reloads systemd. It does not download iOS, update packages, create devices, restart services or stop any running phones. Future SSH starts inherit the new defaults; the running hub needs a service restart before browser starts inherit them. Stop running devices first, as restarting the hub can interrupt them. For the existing Pro Max (substitute your device name if different):
+
+```bash
+ios-simctl aot --device waqaar-max sim stop &&
+ios-simctl --phone waqaar-max fidelity fast &&
+systemctl restart ios-simulator &&
+ios-simctl aot --device waqaar-max sim start --wait 300
+```
+
+Fast fidelity reduces a 3x device to 2x rendering plus reduced motion and transparency; the resolution change applies at the next boot. The default on newly created CPU-rendered devices is Fast. Existing devices are not automatically changed. For native rendering, set `fidelity high` and restart.
+
+Confirm the running phone's settings after boot:
+
+```bash
+ios-simctl --phone waqaar-max fidelity
+for pid in $(pgrep -u ios-sim -f '[j]etsam'); do
+    echo "Process: $pid"
+    tr '\0' '\n' < /proc/$pid/environ | grep '^X86SIM_JETSAM_'
+done
+```
+
+The longer-retention settings are verified to reach the actual jetsam process when passed as environment variables on a manual start. The new persistent paths are regression-tested with mocks; verify them on the VPS after adopting the upgrade. A CLI start can override the defaults with explicit environment variables; e.g. `X86SIM_JETSAM_APP=30 X86SIM_JETSAM_LAST=90 ios-simctl aot --device waqaar-max sim start --wait 300`. To restore shorter defaults for GUI starts, create a later systemd drop-in with those values, reload systemd and restart the hub when devices are off.
+
+### Further performance checks
+
+```bash
+ios-simctl --phone waqaar-max fidelity
+ios-simctl aot --device waqaar-max status
+ios-simctl --phone waqaar-max fps 15
+```
+
+Scroll in Settings during the frame-rate sample; unchanged idle screens do not represent interactive performance. If AOT chunks are stale, stop the device, run `ios-simctl aot --device waqaar-max update`, then start it again. Avoid repeatedly rebuilding an already current image. More RAM alone will not fix slow rendering; a supported hardware Vulkan GPU or a native Apple-silicon development host is a more meaningful hardware improvement. Do not disable security or change unsupported translator knobs simply to chase frame rate.
 
 ## Daily operations
 

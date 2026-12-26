@@ -26,7 +26,7 @@ No Apple binaries were downloaded or redistributed. Source documentation confirm
 | Local installed-runtime detection (mocked inventory) | Pass: exact build is reused; different build triggers fetch; inventory failure refuses a download |
 | Password change (temporary directory, mocked Caddy and systemd) | Pass: literal symbols, spaces and Unicode preserved; root-only credential file permissions; empty/control/overlong input rejected; failed validation and restart preserve old credentials |
 | Website password rotation on actual VPS | Not tested yet |
-| iPhone 18 Pro Max | Model profile confirmed in x86Sim v0.18.0; actual creation and boot on VPS not yet tested |
+| iPhone 18 Pro Max | Pass on replacement VPS: manually created `waqaar-max`, reached home screen, opened Settings in GUI |
 
 Run local regression tests from the repository root:
 
@@ -36,7 +36,27 @@ bash tests/runtime-retries.sh
 bash tests/password-change.sh
 ```
 
-Observed on the replacement VPS, from user-provided redacted facts: the hub launched and showed an HTTPS authentication prompt; iOS 27.2 (24B8117) reached 100% after several curl exit-56 interruptions and resumed downloads. A 7-Zip skipped-link warning was followed by framework extraction of 113 frameworks. The manual loop redundantly downloaded again on successful fetch; the second fetch was interrupted and the runtime was reused. The original iPhone 17 Pro was created and reported CPU rendering and `starting`. Full boot to the home screen, device gestures, IPA installation, cold reboot, certificate renewal and the new password command remain unverified on this VPS. No credentials or server addresses are recorded here.
+Observed on the replacement VPS, from user-provided redacted facts: the hub launched and showed an HTTPS authentication prompt; iOS 27.2 (24B8117) reached 100% after several curl exit-56 interruptions and resumed downloads. A 7-Zip skipped-link warning was followed by framework extraction of 113 frameworks. The manual loop redundantly downloaded again on successful fetch; the second fetch was interrupted and the runtime was reused. The original iPhone 17 Pro was created and reported CPU rendering and `starting`. The separately created iPhone 18 Pro Max later booted to its home screen and GUI Settings opened; full gesture testing, IPA installation, certificate renewal and the new password command remain unverified on this VPS. No credentials or server addresses are recorded here.
+
+## Performance upgrade regression checks, 26 December 2026
+
+| Check | Result |
+|---|---|
+| Temporary CLI boot retention settings | Both `X86SIM_JETSAM_APP=300` and `X86SIM_JETSAM_LAST=600` confirmed in the running jetsam process environment on the replacement VPS |
+| Settings launch timing | Forced fresh CLI launch 9.728 s; retained process 3.846 s, including command/wait overhead; not a controlled GUI benchmark |
+| Bash syntax, installer and all three shell tests | Pass |
+| Generated wrapper, systemd drop-in, override propagation, repeated installation, incompatible flags | Pass (temporary files, mocked runuser; no privileged system changes) |
+| Existing runtime reuse and password change regressions | Pass (mocked) |
+| Persistent upgrade on actual VPS; fresh device Fast fidelity | Not yet tested end-to-end; verify after upgrading and rebooting the device |
+
+Run:
+
+```bash
+bash -n install.sh
+bash tests/performance-defaults.sh
+bash tests/runtime-retries.sh
+bash tests/password-change.sh
+```
 
 ## Repeat smoke test without Apple runtime
 
